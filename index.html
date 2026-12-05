@@ -132,6 +132,7 @@ input[type="range"]::-moz-range-thumb { width: 20px; height: 20px; border: 0; bo
 .app-row { display: flex; align-items: center; gap: 10px; min-height: 40px; }
 .app-row .nm { flex: 1; min-width: 0; }
 .app-row .nm div { font-weight: 500; }
+.app-row select.field { height: 34px; margin-top: 4px; padding: 0 8px; font-size: 11.5px; }
 .app-row .nm code { display: block; font: 11px var(--f-mono); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ---------- shared controls ---------- */
@@ -410,6 +411,16 @@ const BGS = ['#121314', '#000000', '#0B0E14', '#14120F', '#0E1311'];
 const ACCENTS = ['#A9C7FF', '#F0B35A', '#9DCBA6', '#C6B4F5', '#F2F2EF', '#F2907A'];
 const newId = () => Math.random().toString(36).slice(2, 9);
 const shortcut = name => 'shortcuts://run-shortcut?name=' + encodeURIComponent(name);
+// Direct app links skip the Shortcuts app. None is documented by Apple/Goodnotes; first entry = default.
+// Shortcuts stay selectable per app (Anpassen → Apps). Move a link into TESTED once it works on the iPad.
+const DIRECT = {
+  goodnotes: ['goodnotes://', 'goodnotes6://', 'goodnotes5://'],
+  spotify:   ['spotify:', 'spotify://'],
+  kalender:  ['calshow://', 'x-apple-calevent://'],
+  rechner:   ['calc://'],
+  safari:    ['x-safari-https://www.google.com/'],
+};
+const TESTED = new Set();
 
 function defaults() {
   const nid = newId();
@@ -425,12 +436,13 @@ function defaults() {
     notes: [{ id: nid, text: 'Beispielnotiz — einfach lostippen, alles wird lokal gesichert.\n\n– Spotify-Developer-App anlegen (Phase 3)\n– Kurzbefehle für den App-Launcher erstellen', t: Date.now() }],
     noteActive: nid, notesView: 'text', sketch: [],
     apps: [
-      { id: 'goodnotes', name: 'Goodnotes', glyph: 'goodnotes', url: shortcut('WS Goodnotes') },
-      { id: 'spotify',   name: 'Spotify',   glyph: 'music',     url: 'spotify:' },
-      { id: 'kalender',  name: 'Kalender',  glyph: 'cal',       url: shortcut('WS Kalender') },
-      { id: 'rechner',   name: 'Rechner',   glyph: 'calc',      url: shortcut('WS Rechner') },
-      { id: 'safari',    name: 'Safari',    glyph: 'compass',   url: shortcut('WS Safari') },
+      { id: 'goodnotes', name: 'Goodnotes', glyph: 'goodnotes', url: DIRECT.goodnotes[0], sc: shortcut('WS Goodnotes') },
+      { id: 'spotify',   name: 'Spotify',   glyph: 'music',     url: DIRECT.spotify[0],   sc: shortcut('WS Spotify') },
+      { id: 'kalender',  name: 'Kalender',  glyph: 'cal',       url: DIRECT.kalender[0],  sc: shortcut('WS Kalender') },
+      { id: 'rechner',   name: 'Rechner',   glyph: 'calc',      url: DIRECT.rechner[0],   sc: shortcut('WS Rechner') },
+      { id: 'safari',    name: 'Safari',    glyph: 'compass',   url: DIRECT.safari[0],    sc: shortcut('WS Safari') },
     ],
+    launch: 2,
     gnLast: 0,
   };
 }
@@ -446,6 +458,12 @@ try {
     for (const id of Object.keys(MODS)) if (!known.some(m => m.id === id)) known.push({ id, s: 0, hidden: true });
     S.layout = known;
     if (!S.notes.length) S.notes = D.notes;
+    if (!L.launch) {   // once: switch saved apps to direct links, keep the user's own shortcut (e.g. „WD Goodnotes“) as fallback
+      for (const a of S.apps) if (DIRECT[a.id]) {
+        if (a.url.startsWith('shortcuts://')) { a.sc = a.url; a.url = DIRECT[a.id][0]; }
+        a.sc ||= D.apps.find(x => x.id === a.id).sc;
+      }
+    }
   }
 } catch { /* storage blocked: run on defaults */ }
 let saveT;
@@ -661,13 +679,21 @@ function renderPanel() {
       <div class="p-row"><span>${l}</span><div class="fc-adj"><button class="ib sm" type="button" data-pf="${k}" data-d="-1" aria-label="${l} kürzer">${ic('minus')}</button><span>${S.focus[k]} min</span><button class="ib sm" type="button" data-pf="${k}" data-d="1" aria-label="${l} länger">${ic('plus')}</button></div></div>`).join('')}
     </div>
     <div class="p-sec"><div class="p-label">Apps</div>
-      ${S.apps.map(a => `<div class="app-row"><div class="nm"><div>${esc(a.name)}</div><code>${esc(a.url)}</code></div><button class="ib sm" type="button" data-rm="${a.id}" aria-label="${esc(a.name)} entfernen">${ic('x')}</button></div>`).join('')}
+      ${S.apps.map(a => {
+        const opts = DIRECT[a.id] && [...new Set([...DIRECT[a.id], a.url, a.sc].filter(Boolean))];
+        const label = u => u.startsWith('shortcuts://') ? describe(u) + ' · zeigt kurz Kurzbefehle' : u + (TESTED.has(u) ? '' : ' · ungetestet');
+        return `<div class="app-row"><div class="nm"><div>${esc(a.name)}</div>${opts
+          ? `<select class="field mono" data-app-url="${a.id}" aria-label="${esc(a.name)} öffnen über">${opts.map(u => `<option value="${esc(u)}"${u === a.url ? ' selected' : ''}>${esc(label(u))}</option>`).join('')}</select>`
+          : `<code>${esc(a.url)}</code>`}</div>
+          <button class="ib sm" type="button" data-try="${a.id}" aria-label="${esc(a.name)} testweise öffnen">${ic('arrow')}</button>
+          <button class="ib sm" type="button" data-rm="${a.id}" aria-label="${esc(a.name)} entfernen">${ic('x')}</button></div>`;
+      }).join('')}
       <form id="pAdd" class="p-sec" autocomplete="off">
         <input class="field" id="pAppName" placeholder="Name, z. B. Notion" maxlength="24" required>
         <input class="field mono" id="pAppUrl" placeholder="shortcuts://run-shortcut?name=…" required>
         <button class="btn" type="submit">${ic('plus')} App hinzufügen</button>
       </form>
-      <div class="p-note">Apps öffnen über Apple-Kurzbefehle (ein Kurzbefehl pro App mit der Aktion „App öffnen“) oder ein offizielles URL-Schema wie <code>spotify:</code>. Die Kurzbefehle richten wir in Phase 2 zusammen ein.</div>
+      <div class="p-note">Apps öffnen direkt per App-Link, ohne Umweg über die Kurzbefehle-App. „ungetestet“ heißt: auf dem iPad noch nicht bestätigt. Öffnet sich nichts, mit dem Pfeil einen anderen Link testen oder den Kurzbefehl wählen.</div>
     </div>
     <div class="p-sec"><div class="p-label">Status</div>
       <div class="p-note">${spOn() ? 'Musik ist mit Spotify verbunden. Trennen kannst du über die Geräteauswahl im Musik-Modul.' : 'Musik zeigt Demo-Daten. Zum Verbinden im Musik-Modul auf DEMO tippen.'} Alle Einstellungen, Notizen und Skizzen liegen nur lokal auf diesem Gerät.</div>
@@ -699,6 +725,7 @@ pScroll.addEventListener('click', e => {
     t.parentElement.querySelector('span').textContent = S.focus[k] + ' min'; focusRender();
   }
   else if (t.dataset.rm) { S.apps = S.apps.filter(a => a.id !== t.dataset.rm); renderLauncher(); renderPanel(); }
+  else if (t.dataset.try) { openApp(S.apps.find(a => a.id === t.dataset.try)); return; }
   else return;
   save();
 });
@@ -710,7 +737,11 @@ pScroll.addEventListener('input', e => {
   else return;
   save();
 });
-pScroll.addEventListener('change', e => { if (e.target.id === 'pBg' || e.target.id === 'pAc') renderPanel(); });
+pScroll.addEventListener('change', e => {
+  const t = e.target;
+  if (t.id === 'pBg' || t.id === 'pAc') renderPanel();
+  if (t.dataset.appUrl) { S.apps.find(a => a.id === t.dataset.appUrl).url = t.value; renderLauncher(); save(); }
+});
 pScroll.addEventListener('submit', e => {
   e.preventDefault();
   const name = $('#pAppName').value.trim(), url = $('#pAppUrl').value.trim();
@@ -1314,17 +1345,22 @@ function describe(url) {
   const m = url.match(/^shortcuts:\/\/run-shortcut\?name=(.+)$/);
   return m ? `Kurzbefehl „${decodeURIComponent(m[1])}“` : url;
 }
+let launchT;
 function openApp(a) {
   if (inFrame) { toast(`Vorschau: „${a.name}“ startet in der installierten App über ${describe(a.url)}.`); return; }
   location.href = a.url;
+  // iOS hides this page when the other app opens; still visible after 2 s means the link did nothing
+  clearTimeout(launchT);
+  launchT = setTimeout(() => { if (!document.hidden) toast(`Falls „${a.name}“ nicht aufging: unter Anpassen → Apps einen anderen Link oder den Kurzbefehl wählen.`); }, 2000);
 }
+document.addEventListener('visibilitychange', () => { if (document.hidden) clearTimeout(launchT); });
 builders.goodnotes = body => {
   body.style.padding = '0';
   body.innerHTML = `<button class="gn-btn" type="button" aria-label="Goodnotes öffnen"><span class="gn-glyph">${ic('goodnotes')}</span><span><span class="gn-name">Goodnotes</span><span class="gn-last" style="display:block;margin-top:5px"></span></span></button>`;
   const last = $('.gn-last', body);
   const render = () => { last.textContent = S.gnLast ? 'ZULETZT ' + new Date(S.gnLast).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) : 'ÖFFNEN'; };
   $('.gn-btn', body).onclick = () => {
-    const a = S.apps.find(x => x.id === 'goodnotes') || { name: 'Goodnotes', url: shortcut('WS Goodnotes') };
+    const a = S.apps.find(x => x.id === 'goodnotes') || { name: 'Goodnotes', url: DIRECT.goodnotes[0] };
     S.gnLast = Date.now(); save(); render(); openApp(a);
   };
   render();
