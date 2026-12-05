@@ -206,6 +206,9 @@ input[type="range"]::-moz-range-thumb { width: 20px; height: 20px; border: 0; bo
 .sp-uri { flex: 1; min-width: 0; font: 11.5px/1.4 var(--f-mono); word-break: break-all; padding: 9px 12px; border-radius: 12px; background: rgba(255,255,255,.08); -webkit-user-select: text; user-select: text; }
 .dev:disabled { opacity: .45; }
 .sp-pill { cursor: pointer; }
+.sp-vol-note { display: none; font-size: 12.5px; opacity: .6; text-align: left; }
+.vol-off .sp-vol input { display: none; }
+.vol-off .sp-vol-note { display: block; }
 .sp-real .sp-pill { display: none; }
 .sp-real .sp-top { justify-content: flex-end; }
 /* wide: cover left, controls right */
@@ -443,6 +446,7 @@ function defaults() {
       { id: 'safari',    name: 'Safari',    glyph: 'compass',   url: DIRECT.safari[0],    sc: shortcut('WS Safari') },
     ],
     launch: 2,
+    volSc: false,
     gnLast: 0,
   };
 }
@@ -695,6 +699,10 @@ function renderPanel() {
       </form>
       <div class="p-note">Apps öffnen direkt per App-Link, ohne Umweg über die Kurzbefehle-App. „ungetestet“ heißt: auf dem iPad noch nicht bestätigt. Öffnet sich nichts, mit dem Pfeil einen anderen Link testen oder den Kurzbefehl wählen.</div>
     </div>
+    <div class="p-sec"><div class="p-label">Musik</div>
+      <div class="p-row"><span>Lautstärke über Kurzbefehl „WD Volume“</span><button class="switch" role="switch" id="pVolSc" aria-checked="${S.volSc}" aria-label="Lautstärke über Kurzbefehl"></button></div>
+      <div class="p-note">Nur für Geräte, bei denen Spotify keine Lautstärke erlaubt (meist iPad/iPhone). Beim Loslassen des Reglers startet der Kurzbefehl; iPadOS zeigt dabei kurz die Kurzbefehle-App. Der Kurzbefehl bekommt eine Zahl von 0 bis 100 als Text, teilt sie durch 100 (Aktion „Berechnen“) und stellt damit die Lautstärke ein.</div>
+    </div>
     <div class="p-sec"><div class="p-label">Status</div>
       <div class="p-note">${spOn() ? 'Musik ist mit Spotify verbunden. Trennen kannst du über die Geräteauswahl im Musik-Modul.' : 'Musik zeigt Demo-Daten. Zum Verbinden im Musik-Modul auf DEMO tippen.'} Alle Einstellungen, Notizen und Skizzen liegen nur lokal auf diesem Gerät.</div>
     </div>`;
@@ -715,6 +723,7 @@ pScroll.addEventListener('click', e => {
   else if (t.dataset.bg) { S.bg = t.dataset.bg; applyTheme(); renderPanel(); }
   else if (t.dataset.ac) { S.accent = t.dataset.ac; applyTheme(); renderPanel(); }
   else if (t.id === 'pAmb') { S.ambient = !S.ambient; applyTheme(); t.setAttribute('aria-checked', S.ambient); }
+  else if (t.id === 'pVolSc') { S.volSc = !S.volSc; t.setAttribute('aria-checked', S.volSc); if (SP.wrap) spRenderState(); }
   else if (t.id === 'pWake') { setWake(!S.wake); t.setAttribute('aria-checked', S.wake); }
   else if (t.id === 'pSec') { S.clock.secs = !S.clock.secs; t.setAttribute('aria-checked', S.clock.secs); renderClockNow(); }
   else if (t.closest('#pH')) { S.clock.h24 = t.dataset.v === '24'; renderPanel(); renderClockNow(); }
@@ -872,7 +881,8 @@ let lastErr = '';
 function spErr(e, quiet) {
   if (e.code === 'invalid_grant') return;   // spDisconnect already told the user
   const msg = e.status === 404 ? 'Kein aktives Spotify-Gerät. Starte Spotify am Laptop oder wähle ein Gerät.'
-    : e.status === 403 ? (e.reason === 'PREMIUM_REQUIRED' ? 'Die Steuerung braucht Spotify Premium.' : `Spotify lehnt ab: ${e.message}`)
+    : e.status === 403 ? (e.reason === 'PREMIUM_REQUIRED' ? 'Die Steuerung braucht Spotify Premium.'
+      : e.reason === 'VOLUME_CONTROL_DISALLOW' ? 'Spotify erlaubt für dieses Gerät keine Lautstärke-Steuerung.' : `Spotify lehnt ab: ${e.message}`)
     : e.status === 429 ? 'Spotify bremst gerade (zu viele Anfragen). Gleich geht es weiter.'
     : !navigator.onLine ? 'Offline. Spotify ist nicht erreichbar.' : `Spotify-Fehler: ${e.message}`;
   if (quiet && msg === lastErr) return;
@@ -905,7 +915,11 @@ function spApply(r) {
   sp.endT = 0;
   if (r) {
     sp.shuffle = !!r.shuffle_state; sp.repeat = { off: 0, context: 1, track: 2 }[r.repeat_state] ?? 0;
-    if (r.device) { sp.dev = r.device.id; sp.devName = r.device.name; sp.devType = r.device.type; if (r.device.volume_percent != null) sp.vol = r.device.volume_percent; }
+    if (r.device) {
+      sp.dev = r.device.id; sp.devName = r.device.name; sp.devType = r.device.type;
+      sp.volOK = r.device.supports_volume !== false;   // iPad/iPhone Spotify apps usually report false
+      if (r.device.volume_percent != null) sp.vol = r.device.volume_percent;
+    }
   }
   if (sp.real?.id !== prev) spRenderTrack();
   spRenderState(); spTick();
@@ -921,7 +935,10 @@ async function spAction(a, arg) {
     else if (a === 'seek') await api('PUT', '/me/player/seek?position_ms=' + Math.round(arg));
     else if (a === 'vol') await api('PUT', '/me/player/volume?volume_percent=' + arg);
     else if (a === 'transfer') await api('PUT', '/me/player', { device_ids: [arg], play: sp.playing });
-  } catch (e) { spErr(e); }
+  } catch (e) {
+    if (a === 'vol' && e.status === 403) { sp.volOK = false; spRenderState(); }
+    spErr(e);
+  }
   spSeq++; spSchedule(['next', 'prev', 'transfer'].includes(a) ? 700 : 1500);   // resync, also after a failed action
 }
 function spGoReal() { sp.real = null; sp.playing = false; spRenderTrack(); spRenderState(); spSync(); }
@@ -1011,7 +1028,7 @@ builders.spotify = body => {
         <button class="ib" type="button" data-a="next" aria-label="Nächster Song">${ic('next')}</button>
         <button class="ib sm" type="button" data-a="repeat" aria-label="Wiederholen" aria-pressed="false">${ic('repeat')}</button>
       </div>
-      <div class="sp-vol" data-nolp>${ic('volume')}<input type="range" min="0" max="100" aria-label="Lautstärke"></div>
+      <div class="sp-vol" data-nolp>${ic('volume')}<input type="range" min="0" max="100" aria-label="Lautstärke"><button class="sp-vol-note" type="button">Lautstärke am iPad oder an den AirPods regeln</button></div>
     </div>
     <div class="sp-sheet" hidden></div></div>`;
   const q = s => $(s, body);
@@ -1036,7 +1053,12 @@ builders.spotify = body => {
   SP.prog.addEventListener('keydown', e => { if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { spSeek(spPos() + (e.key === 'ArrowRight' ? 5000 : -5000)); spTick(); if (spOn()) spAction('seek', spPos()); } });
   SP.vol.value = sp.vol; SP.vol.style.setProperty('--v', sp.vol + '%');
   SP.vol.addEventListener('input', () => { sp.vol = +SP.vol.value; sp.volT = Date.now(); SP.vol.style.setProperty('--v', sp.vol + '%'); });
-  SP.vol.addEventListener('change', () => { if (spOn()) spAction('vol', sp.vol); });
+  SP.vol.addEventListener('change', () => {
+    if (!spOn()) return;
+    if (sp.volOK !== false) spAction('vol', sp.vol);
+    else if (S.volSc) volViaShortcut(sp.vol);
+  });
+  q('.sp-vol-note').addEventListener('click', () => toast(`Spotify erlaubt für „${sp.devName || 'dieses Gerät'}“ keine Lautstärke-Steuerung. Nutze die Lautstärketasten oder schalte unter Anpassen → Musik den Kurzbefehl „WD Volume“ ein.`));
   q('.sp-dev').addEventListener('click', openDevices);
   q('.sp-pill').addEventListener('click', openConnect);
   SP.sheet.addEventListener('click', e => {
@@ -1076,7 +1098,7 @@ async function openDevices() {
   try { list = (await api('GET', '/me/player/devices'))?.devices || []; } catch (e) { spErr(e, true); }
   if (SP.sheet.hidden) return;
   sheet(sheetHead('Wiedergabe auf') +
-    (list.length ? list.map(d => devRow(d.id, d.name, d.type + (d.is_restricted ? ' · nicht steuerbar' : d.is_active ? ' · aktiv' : ''), devIcon(d.type), d.is_active, d.is_restricted || !d.id)).join('')
+    (list.length ? list.map(d => devRow(d.id, d.name, d.type + (d.is_restricted ? ' · nicht steuerbar' : d.is_active ? ' · aktiv' : '') + (d.supports_volume === false ? ' · Lautstärke nicht steuerbar' : ''), devIcon(d.type), d.is_active, d.is_restricted || !d.id)).join('')
       : '<div class="p-note">Kein Gerät gefunden. Öffne Spotify auf dem Laptop oder in der iPad-App, dann erscheint es hier.</div>') +
     '<div class="p-note">Fehlt ein Gerät? Spotify dort kurz öffnen. Das iPad erscheint, solange die Spotify-App läuft.</div>' +
     '<button class="btn" type="button" data-logout>Spotify trennen</button>');
@@ -1116,6 +1138,8 @@ function spRenderState() {
   const d = on ? { icon: devIcon(sp.devType), n: sp.devName || 'Gerät wählen' } : DEVICES.find(x => x.id === sp.dev);
   SP.devIc.innerHTML = ic(d.icon);
   SP.devName.textContent = d.n;
+  // no fake slider: if Spotify refuses volume for this device, show a hint unless the shortcut fallback is on
+  SP.wrap.classList.toggle('vol-off', on && sp.volOK === false && !S.volSc);
   if (Date.now() - (sp.volT || 0) > 3000) { SP.vol.value = sp.vol; SP.vol.style.setProperty('--v', sp.vol + '%'); }
 }
 function spTick() {
@@ -1354,6 +1378,12 @@ function openApp(a) {
   launchT = setTimeout(() => { if (!document.hidden) toast(`Falls „${a.name}“ nicht aufging: unter Anpassen → Apps einen anderen Link oder den Kurzbefehl wählen.`); }, 2000);
 }
 document.addEventListener('visibilitychange', () => { if (document.hidden) clearTimeout(launchT); });
+// shortcuts:// always brings the Shortcuts app to the front on iPadOS; a web app cannot change system volume itself
+function volViaShortcut(v) {
+  const url = shortcut('WD Volume') + '&input=text&text=' + v;
+  if (inFrame) { toast(`Vorschau: In der installierten App startet hier der Kurzbefehl „WD Volume“ mit ${v} %.`); return; }
+  location.href = url;
+}
 builders.goodnotes = body => {
   body.style.padding = '0';
   body.innerHTML = `<button class="gn-btn" type="button" aria-label="Goodnotes öffnen"><span class="gn-glyph">${ic('goodnotes')}</span><span><span class="gn-name">Goodnotes</span><span class="gn-last" style="display:block;margin-top:5px"></span></span></button>`;
