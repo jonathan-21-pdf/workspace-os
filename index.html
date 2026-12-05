@@ -464,6 +464,7 @@ function defaults() {
       { id: 'safari',    name: 'Safari',    glyph: 'compass',   url: DIRECT.safari[0],    sc: shortcut('WS Safari') },
     ],
     launch: 2,
+    lay: 2,
     volSc: false,
     gnLast: 0,
   };
@@ -479,6 +480,9 @@ try {
     const known = S.layout.filter(m => MODS[m.id] && m.s < MODS[m.id].sizes.length);
     for (const id of Object.keys(MODS)) if (!known.some(m => m.id === id)) known.push({ id, s: 0, hidden: true });
     S.layout = known;
+    // once: an untouched old default layout moves to the new default; customised layouts stay (opt-in via „Standardlayout übernehmen“)
+    const OLD = 'spotify0,clock0,focus0,goodnotes0,notes0,launcher0';
+    if (!L.lay && L.layout.map(m => m.id + m.s + (m.hidden ? 'h' : '')).join() === OLD) S.layout = D.layout;
     if (!S.notes.length) S.notes = D.notes;
     if (!L.launch) {   // once: switch saved apps to direct links, keep the user's own shortcut (e.g. „WD Goodnotes“) as fallback
       for (const a of S.apps) if (DIRECT[a.id]) {
